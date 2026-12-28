@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Cofre 200</title>
+<meta name="claude:search" content="Desafio de poupança com uma tabela de depósitos numerados. A pessoa marca cada valor guardado e vê o total, a meta e quanto falta. Os depósitos marcados viram moedas douradas.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone.png">
+<script src="https://accounts.google.com/gsi/client" async></script>
+<style>
+:root{color-scheme:light;--fundo:#e9f1ec;--painel:#fff;--tinta:#10332b;--suave:#4d6b62;--linha:#bdd1c7;--moeda:#f2b824;--moedaTinta:#3b2a00;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--fundo:#0c221d;--painel:#14322b;--tinta:#e6f3ec;--suave:#9dbcb0;--linha:#2d5248}}
+:root[data-theme="dark"]{color-scheme:dark;--fundo:#0c221d;--painel:#14322b;--tinta:#e6f3ec;--suave:#9dbcb0;--linha:#2d5248}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--tinta);font:16px/1.45 "Bricolage Grotesque",system-ui,sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--fundo);z-index:10}
+main{max-width:34rem;margin:auto;padding:0 14px 32px}
+header{position:sticky;top:env(safe-area-inset-top,0px);background:var(--fundo);padding:12px 0;z-index:5;border-bottom:1px solid var(--linha)}
+h1{font-size:1rem;margin:0;color:var(--suave)}
+#total{font-size:2.6rem;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.barra{height:12px;background:var(--linha);border-radius:9px;overflow:hidden;margin:8px 0}
+#preench{height:100%;width:0;background:var(--moeda);transition:width .3s}
+.info{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.9rem;color:var(--suave)}
+#grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:7px;margin:14px 0}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--painel);border:1px solid var(--linha);border-radius:10px;padding:10px 14px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--moeda);outline-offset:2px}
+#grade button{touch-action:manipulation;user-select:none;-webkit-user-select:none;aspect-ratio:1;padding:0;border-radius:50%;font-variant-numeric:tabular-nums}
+#grade button[aria-pressed="true"]{background:var(--moeda);color:var(--moedaTinta);border:3px double var(--moedaTinta);font-weight:700}
+details{background:var(--painel);border-radius:12px;padding:12px;margin-top:10px}
+summary{cursor:pointer;font-weight:700}
+label{display:block;margin:10px 0}
+input,textarea{width:100%;background:var(--fundo);border:1px solid var(--linha);border-radius:8px;padding:9px}
+#aviso{min-height:1.4em;color:var(--suave);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 id="nome"></h1>
+  <div id="total" aria-live="polite"></div>
+  <div class="barra"><div id="preench"></div></div>
+  <div class="info"><span id="meta"></span><span id="falta"></span></div>
+  <div class="info"><span id="qtd"></span><span id="pct"></span></div>
+</header>
+<div id="conta"><button id="entrar">Entrar com Google</button> <span id="nuvem" class="info" role="status">Entre para salvar no seu Drive.</span></div>
+<p class="info">Um toque marca o depósito. Dois toques rápidos desfazem. As marcações ficam salvas neste aparelho.</p>
+<div id="grade"></div>
+<p id="aviso" role="status"></p>
+
+<details>
+  <summary>Ajustar a meta</summary>
+  <label>Nome do objetivo<input id="cNome" maxlength="40"></label>
+  <label>Quantidade de números<input id="cMax" type="number" inputmode="numeric" min="1" max="1000"></label>
+  <label>Valor de cada unidade em R$ (1 = o número 50 vale R$ 50)<input id="cMult" type="number" inputmode="decimal" min="0.01" step="0.01"></label>
+  <p class="info">Mudar o valor da unidade recalcula também o que já foi marcado.</p>
+  <button id="salvar">Salvar ajustes</button>
+</details>
+<details>
+  <summary>Cópia de segurança</summary>
+  <p class="info">Guarde este código em um lugar seguro. Para recuperar, cole o código e toque em Restaurar.</p>
+  <textarea id="codigo" rows="3" aria-label="Código de segurança"></textarea>
+  <button id="gerar">Gerar código</button> <button id="restaurar">Restaurar</button>
+  <p><button id="zerar">Apagar marcações</button></p>
+</details>
+</main>
+<script>
+const CLIENT_ID="";
+const PADRAO={nome:"Meu cofre",max:200,mult:1,marcados:[]};
+const CHAVE="cofre200";
+const $=id=>document.getElementById(id);
+const reais=c=>(c/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+
+function validar(d){
+  const max=Math.trunc(+d.max), mult=+d.mult;
+  if(!(max>=1&&max<=1000&&mult>=0.01&&mult<=10000)||!Array.isArray(d.marcados)) throw new Error("dados inválidos");
+  return {atualizado:+d.atualizado||0,nome:String(d.nome||PADRAO.nome).slice(0,40),max,mult,
+    marcados:[...new Set(d.marcados.filter(n=>Number.isInteger(n)&&n>=1&&n<=1000))]};
+}
+let estado={...PADRAO};
+try{const s=localStorage.getItem(CHAVE); if(s) estado=validar(JSON.parse(s));}catch(e){}
+
+function gravar(){
+  estado.atualizado=Date.now();
+  guardarLocal(); agendar();
+}
+function guardarLocal(){
+  try{localStorage.setItem(CHAVE,JSON.stringify(estado));}
+  catch(e){$("aviso").textContent="Não foi possível salvar neste aparelho. Gere a cópia de segurança.";}
+}
+function resumo(){
+  const unidade=Math.round(estado.mult*100);
+  const marc=estado.marcados.filter(n=>n<=estado.max);
+  const guardado=marc.reduce((s,n)=>s+n*unidade,0);
+  const meta=estado.max*(estado.max+1)/2*unidade;
+  const pct=guardado/meta*100;
+  $("nome").textContent=estado.nome;
+  $("total").textContent=reais(guardado);
+  $("meta").textContent="Meta: "+reais(meta);
+  $("falta").textContent=guardado===meta?"Meta alcançada!":"Faltam "+reais(meta-guardado);
+  $("qtd").textContent=marc.length+" de "+estado.max+" depósitos";
+  $("pct").textContent=(Math.floor(pct*10)/10).toLocaleString("pt-BR")+"%";
+  $("preench").style.width=pct+"%";
+}
+function desenhar(){
+  const g=$("grade"); g.textContent="";
+  const marc=new Set(estado.marcados);
+  for(let n=1;n<=estado.max;n++){
+    const b=document.createElement("button");
+    b.textContent=n;
+    b.setAttribute("aria-pressed",marc.has(n));
+    let ultimo=-Infinity;
+    b.onclick=e=>{
+      const marcado=estado.marcados.includes(n);
+      const duplo=e.timeStamp-ultimo<500;
+      ultimo=e.timeStamp;
+      if(marcado&&!duplo){$("aviso").textContent="Dê dois toques rápidos no "+n+" para desfazer.";return;}
+      estado.marcados=marcado?estado.marcados.filter(x=>x!==n):[...estado.marcados,n];
+      b.setAttribute("aria-pressed",!marcado);
+      $("aviso").textContent=(marcado?"Desmarcado: ":"Guardado: ")+reais(n*Math.round(estado.mult*100));
+      gravar();resumo();
+    };
+    g.appendChild(b);
+  }
+  $("cNome").value=estado.nome;$("cMax").value=estado.max;$("cMult").value=estado.mult;
+  resumo();
+}
+function aplicar(dados,msg){
+  try{estado=validar(dados);gravar();desenhar();$("aviso").textContent=msg;}
+  catch(e){$("aviso").textContent="Valores inválidos. Use de 1 a 1000 números e unidade de 0,01 a 10.000.";}
+}
+$("salvar").onclick=()=>aplicar({...estado,nome:$("cNome").value,max:$("cMax").value,mult:$("cMult").value},"Ajustes salvos.");
+$("gerar").onclick=()=>{$("codigo").value=JSON.stringify(estado);$("codigo").select();};
+$("restaurar").onclick=()=>{
+  try{aplicar(JSON.parse($("codigo").value),"Cópia restaurada.");}
+  catch(e){$("aviso").textContent="Código incompleto. Cole o código inteiro.";}
+};
+let confirmar=false;
+$("zerar").onclick=()=>{
+  if(!confirmar){confirmar=true;$("zerar").textContent="Toque de novo para apagar tudo";return;}
+  confirmar=false;$("zerar").textContent="Apagar marcações";
+  aplicar({...estado,marcados:[]},"Marcações apagadas.");
+};
+const API="https://www.googleapis.com/";
+let token="",cliente,espera,fila=Promise.resolve();
+const nuvem=t=>$("nuvem").textContent=t;
+async function api(url,op={}){
+  const r=await fetch(API+url,{...op,headers:{Authorization:"Bearer "+token,...op.headers}});
+  if(r.status===401){token="";$("entrar").hidden=false;}
+  if(!r.ok) throw new Error(r.status);
+  return r;
+}
+async function sincronizar(){
+  if(!token) return;
+  nuvem("Sincronizando…");
+  const lista=await (await api("drive/v3/files?spaces=appDataFolder&q="+encodeURIComponent("name='cofre200.json'")+"&fields=files(id)")).json();
+  let id=lista.files[0]?.id, enviar=true;
+  if(id){
+    const remoto=validar(await (await api("drive/v3/files/"+id+"?alt=media")).json());
+    let visto; try{visto=localStorage.getItem(CHAVE+"-drive");}catch(e){}
+    if(visto!==id){
+      estado={...remoto,marcados:[...new Set([...remoto.marcados,...estado.marcados])],atualizado:Date.now()};
+      guardarLocal();desenhar();
+    }else if(remoto.atualizado>=estado.atualizado){
+      enviar=false;
+      if(remoto.atualizado>estado.atualizado){estado=remoto;guardarLocal();desenhar();}
+    }
+  }else{
+    id=(await (await api("drive/v3/files",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"cofre200.json",parents:["appDataFolder"]})})).json()).id;
+  }
+  if(enviar) await api("upload/drive/v3/files/"+id+"?uploadType=media",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(estado)});
+  try{localStorage.setItem(CHAVE+"-drive",id);}catch(e){}
+  nuvem("Salvo no Google Drive.");
+}
+function enfileirar(){
+  fila=fila.then(sincronizar).catch(()=>nuvem("Não sincronizou. Os dados continuam no aparelho; toque em Entrar com Google."));
+  fila=fila.then(()=>{if(!token)$("entrar").hidden=false;});
+}
+function agendar(){
+  clearTimeout(espera);
+  if(token) espera=setTimeout(enfileirar,1000);
+  else nuvem("Salvo só no aparelho. Entre para enviar ao Drive.");
+}
+$("entrar").onclick=()=>{
+  if(!CLIENT_ID) return nuvem("Falta colar o CLIENT_ID no arquivo index.html.");
+  if(!window.google) return nuvem("Sem conexão com o Google. Tente de novo.");
+  cliente??=google.accounts.oauth2.initTokenClient({
+    client_id:CLIENT_ID,
+    scope:"https://www.googleapis.com/auth/drive.appdata",
+    callback:t=>{
+      if(!t.access_token||!google.accounts.oauth2.hasGrantedAllScopes(t,"https://www.googleapis.com/auth/drive.appdata")) return nuvem("Permita o acesso ao Drive para sincronizar.");
+      token=t.access_token;$("entrar").hidden=true;enfileirar();
+    },
+    error_callback:()=>nuvem("Login não concluído. Tente de novo.")
+  });
+  cliente.requestAccessToken({prompt:"select_account"});
+};
+desenhar();
+</script>
+</body>
+</html>
