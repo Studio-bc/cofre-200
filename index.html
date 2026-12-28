@@ -9,7 +9,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icone.png">
-<script src="https://accounts.google.com/gsi/client" async></script>
 <style>
 :root{color-scheme:light;--fundo:#e9f1ec;--painel:#fff;--tinta:#10332b;--suave:#4d6b62;--linha:#bdd1c7;--moeda:#f2b824;--moedaTinta:#3b2a00;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--fundo:#0c221d;--painel:#14322b;--tinta:#e6f3ec;--suave:#9dbcb0;--linha:#2d5248}}
@@ -47,7 +46,6 @@ input,textarea{width:100%;background:var(--fundo);border:1px solid var(--linha);
   <div class="info"><span id="meta"></span><span id="falta"></span></div>
   <div class="info"><span id="qtd"></span><span id="pct"></span></div>
 </header>
-<div id="conta"><button id="entrar">Entrar com Google</button> <span id="nuvem" class="info" role="status">Entre para salvar no seu Drive.</span></div>
 <p class="info">Um toque marca o depósito. Dois toques rápidos desfazem. As marcações ficam salvas neste aparelho.</p>
 <div id="grade"></div>
 <p id="aviso" role="status"></p>
@@ -58,7 +56,7 @@ input,textarea{width:100%;background:var(--fundo);border:1px solid var(--linha);
   <label>Quantidade de números<input id="cMax" type="number" inputmode="numeric" min="1" max="1000"></label>
   <label>Valor de cada unidade em R$ (1 = o número 50 vale R$ 50)<input id="cMult" type="number" inputmode="decimal" min="0.01" step="0.01"></label>
   <p class="info">Mudar o valor da unidade recalcula também o que já foi marcado.</p>
-  <button id="salvar">Salvar ajustes</button>
+  <p class="info">Os ajustes são salvos automaticamente.</p>
 </details>
 <details>
   <summary>Cópia de segurança</summary>
@@ -69,7 +67,7 @@ input,textarea{width:100%;background:var(--fundo);border:1px solid var(--linha);
 </details>
 </main>
 <script>
-const CLIENT_ID="";
+// AJUSTES PADRÃO: altere aqui
 const PADRAO={nome:"Meu cofre",max:200,mult:1,marcados:[]};
 const CHAVE="cofre200";
 const $=id=>document.getElementById(id);
@@ -78,17 +76,13 @@ const reais=c=>(c/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})
 function validar(d){
   const max=Math.trunc(+d.max), mult=+d.mult;
   if(!(max>=1&&max<=1000&&mult>=0.01&&mult<=10000)||!Array.isArray(d.marcados)) throw new Error("dados inválidos");
-  return {atualizado:+d.atualizado||0,nome:String(d.nome||PADRAO.nome).slice(0,40),max,mult,
+  return {nome:String(d.nome||PADRAO.nome).slice(0,40),max,mult,
     marcados:[...new Set(d.marcados.filter(n=>Number.isInteger(n)&&n>=1&&n<=1000))]};
 }
 let estado={...PADRAO};
 try{const s=localStorage.getItem(CHAVE); if(s) estado=validar(JSON.parse(s));}catch(e){}
 
 function gravar(){
-  estado.atualizado=Date.now();
-  guardarLocal(); agendar();
-}
-function guardarLocal(){
   try{localStorage.setItem(CHAVE,JSON.stringify(estado));}
   catch(e){$("aviso").textContent="Não foi possível salvar neste aparelho. Gere a cópia de segurança.";}
 }
@@ -133,7 +127,7 @@ function aplicar(dados,msg){
   try{estado=validar(dados);gravar();desenhar();$("aviso").textContent=msg;}
   catch(e){$("aviso").textContent="Valores inválidos. Use de 1 a 1000 números e unidade de 0,01 a 10.000.";}
 }
-$("salvar").onclick=()=>aplicar({...estado,nome:$("cNome").value,max:$("cMax").value,mult:$("cMult").value},"Ajustes salvos.");
+["cNome","cMax","cMult"].forEach(i=>$(i).onchange=()=>aplicar({...estado,nome:$("cNome").value,max:$("cMax").value,mult:$("cMult").value},"Ajustes salvos."));
 $("gerar").onclick=()=>{$("codigo").value=JSON.stringify(estado);$("codigo").select();};
 $("restaurar").onclick=()=>{
   try{aplicar(JSON.parse($("codigo").value),"Cópia restaurada.");}
@@ -145,61 +139,9 @@ $("zerar").onclick=()=>{
   confirmar=false;$("zerar").textContent="Apagar marcações";
   aplicar({...estado,marcados:[]},"Marcações apagadas.");
 };
-const API="https://www.googleapis.com/";
-let token="",cliente,espera,fila=Promise.resolve();
-const nuvem=t=>$("nuvem").textContent=t;
-async function api(url,op={}){
-  const r=await fetch(API+url,{...op,headers:{Authorization:"Bearer "+token,...op.headers}});
-  if(r.status===401){token="";$("entrar").hidden=false;}
-  if(!r.ok) throw new Error(r.status);
-  return r;
-}
-async function sincronizar(){
-  if(!token) return;
-  nuvem("Sincronizando…");
-  const lista=await (await api("drive/v3/files?spaces=appDataFolder&q="+encodeURIComponent("name='cofre200.json'")+"&fields=files(id)")).json();
-  let id=lista.files[0]?.id, enviar=true;
-  if(id){
-    const remoto=validar(await (await api("drive/v3/files/"+id+"?alt=media")).json());
-    let visto; try{visto=localStorage.getItem(CHAVE+"-drive");}catch(e){}
-    if(visto!==id){
-      estado={...remoto,marcados:[...new Set([...remoto.marcados,...estado.marcados])],atualizado:Date.now()};
-      guardarLocal();desenhar();
-    }else if(remoto.atualizado>=estado.atualizado){
-      enviar=false;
-      if(remoto.atualizado>estado.atualizado){estado=remoto;guardarLocal();desenhar();}
-    }
-  }else{
-    id=(await (await api("drive/v3/files",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"cofre200.json",parents:["appDataFolder"]})})).json()).id;
-  }
-  if(enviar) await api("upload/drive/v3/files/"+id+"?uploadType=media",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(estado)});
-  try{localStorage.setItem(CHAVE+"-drive",id);}catch(e){}
-  nuvem("Salvo no Google Drive.");
-}
-function enfileirar(){
-  fila=fila.then(sincronizar).catch(()=>nuvem("Não sincronizou. Os dados continuam no aparelho; toque em Entrar com Google."));
-  fila=fila.then(()=>{if(!token)$("entrar").hidden=false;});
-}
-function agendar(){
-  clearTimeout(espera);
-  if(token) espera=setTimeout(enfileirar,1000);
-  else nuvem("Salvo só no aparelho. Entre para enviar ao Drive.");
-}
-$("entrar").onclick=()=>{
-  if(!CLIENT_ID) return nuvem("Falta colar o CLIENT_ID no arquivo index.html.");
-  if(!window.google) return nuvem("Sem conexão com o Google. Tente de novo.");
-  cliente??=google.accounts.oauth2.initTokenClient({
-    client_id:CLIENT_ID,
-    scope:"https://www.googleapis.com/auth/drive.appdata",
-    callback:t=>{
-      if(!t.access_token||!google.accounts.oauth2.hasGrantedAllScopes(t,"https://www.googleapis.com/auth/drive.appdata")) return nuvem("Permita o acesso ao Drive para sincronizar.");
-      token=t.access_token;$("entrar").hidden=true;enfileirar();
-    },
-    error_callback:()=>nuvem("Login não concluído. Tente de novo.")
-  });
-  cliente.requestAccessToken({prompt:"select_account"});
-};
 desenhar();
+navigator.serviceWorker?.register("sw.js").catch(()=>{});
+navigator.storage?.persist?.();
 </script>
 </body>
 </html>
